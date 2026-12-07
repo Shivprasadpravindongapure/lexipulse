@@ -68,8 +68,8 @@ def create_http_session() -> requests.Session:
     """Create a requests.Session with retry/backoff and browser User-Agent."""
     session = requests.Session()
     retry = Retry(
-        total=3,
-        backoff_factor=0.8,
+        total=2,
+        backoff_factor=0.5,
         status_forcelist=[429, 500, 502, 503, 504],
         allowed_methods=["GET"],
     )
@@ -132,7 +132,7 @@ def extract_article_text(html: str) -> tuple[str, str]:
 
 
 def fetch_article(
-    url: str, session: requests.Session | None = None, timeout: int = 20
+    url: str, session: requests.Session | None = None, timeout: int = 12
 ) -> ArticleContent:
     """Validate, download, and extract a single article URL."""
     safe, reason = is_safe_public_url(url)

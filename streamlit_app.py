@@ -1,3 +1,5 @@
-"""Default entrypoint alias for Streamlit Community Cloud (streamlit_app.py)."""
+"""Default entrypoint for Streamlit Community Cloud (streamlit_app.py)."""
 
-import app  # noqa: F401
+from app import main
+
+main()
