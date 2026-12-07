@@ -1,4 +1,4 @@
-"""NLP sentiment, readability, and linguistic complexity metrics."""
+"""NLP sentiment (VADER + lexicon), readability, and linguistic metrics."""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ from typing import Iterable
 
 import nltk
 from nltk.corpus import opinion_lexicon, stopwords
+from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from nltk.tokenize import sent_tokenize, word_tokenize
 
 PRONOUN_PATTERN = re.compile(r"\b(?:I|we|my|ours|us)\b", flags=re.IGNORECASE)
+VOWEL_GROUP_PATTERN = re.compile(r"[aeiouy]+", flags=re.IGNORECASE)
 PUNCT_TRANSLATOR = str.maketrans("", "", string.punctuation + "“”‘’—–…")
 
 
@@ -23,6 +25,7 @@ class TextMetrics:
     negative_score: int
     polarity_score: float
     subjectivity_score: float
+    vader_compound: float
     avg_sentence_length: float
     percentage_of_complex_words: float
     fog_index: float
@@ -43,6 +46,7 @@ def ensure_nltk_data() -> None:
         ("punkt_tab", "tokenizers/punkt_tab"),
         ("stopwords", "corpora/stopwords"),
         ("opinion_lexicon", "corpora/opinion_lexicon"),
+        ("vader_lexicon", "sentiment/vader_lexicon"),
     ]:
         try:
             nltk.data.find(lookup)
@@ -50,22 +54,27 @@ def ensure_nltk_data() -> None:
             nltk.download(resource, quiet=True)
 
 
-def load_lexicons() -> tuple[set[str], set[str], set[str]]:
-    """Load standard NLTK stopwords and positive/negative opinion lexicons."""
+def load_lexicons() -> tuple[set[str], set[str], set[str], SentimentIntensityAnalyzer]:
+    """Load standard NLTK stopwords, opinion lexicons, and VADER analyzer."""
     ensure_nltk_data()
     sw = set(stopwords.words("english"))
     pos = {w.lower() for w in opinion_lexicon.positive() if w.lower() not in sw}
     neg = {w.lower() for w in opinion_lexicon.negative() if w.lower() not in sw}
-    return sw, pos, neg
+    sia = SentimentIntensityAnalyzer()
+    return sw, pos, neg, sia
 
 
 def count_syllables(word: str) -> int:
-    """Estimate syllable count, discounting silent -es and -ed suffixes."""
-    w = word.lower()
-    vowels = sum(1 for ch in w if ch in "aeiou")
-    if len(w) > 2 and w.endswith(("es", "ed")) and vowels > 1:
-        vowels -= 1
-    return max(1, vowels) if any(ch in "aeiouy" for ch in w) else 0
+    """Estimate syllable count using vowel groups with silent -e/-es/-ed rules."""
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if not w:
+        return 0
+    if len(w) <= 3:
+        return 1 if VOWEL_GROUP_PATTERN.search(w) else 0
+
+    w_trimmed = re.sub(r"(?:[^laeiouy]es|ed|[^laeiouy]e)$", "", w)
+    groups = VOWEL_GROUP_PATTERN.findall(w_trimmed)
+    return max(1, len(groups))
 
 
 def clean_word_tokens(tokens: Iterable[str]) -> list[str]:
@@ -83,18 +92,20 @@ def analyze_text(
     stop_words: set[str] | None = None,
     pos_words: set[str] | None = None,
     neg_words: set[str] | None = None,
+    sia: SentimentIntensityAnalyzer | None = None,
 ) -> TextMetrics:
-    """Compute sentiment, readability, and linguistic metrics for `text`."""
-    if stop_words is None or pos_words is None or neg_words is None:
-        default_sw, default_pos, default_neg = load_lexicons()
+    """Compute sentiment, VADER compound, readability, and linguistic metrics."""
+    if stop_words is None or pos_words is None or neg_words is None or sia is None:
+        default_sw, default_pos, default_neg, default_sia = load_lexicons()
         stop_words = stop_words if stop_words is not None else default_sw
         pos_words = pos_words if pos_words is not None else default_pos
         neg_words = neg_words if neg_words is not None else default_neg
+        sia = sia if sia is not None else default_sia
     else:
         ensure_nltk_data()
 
     if not text.strip():
-        return TextMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0, 0.0)
+        return TextMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0, 0.0)
 
     sentences = sent_tokenize(text)
     words = clean_word_tokens(word_tokenize(text))
@@ -108,6 +119,7 @@ def analyze_text(
         (positive_score + negative_score) + 1e-6
     )
     subjectivity_score = (positive_score + negative_score) / (len(cleaned_words) + 1e-6)
+    vader_compound = sia.polarity_scores(text)["compound"]
 
     avg_sentence_length = total_words / total_sentences if total_sentences > 0 else 0.0
     syllable_counts = [count_syllables(w) for w in words]
@@ -124,6 +136,7 @@ def analyze_text(
         negative_score=negative_score,
         polarity_score=round(polarity_score, 4),
         subjectivity_score=round(subjectivity_score, 4),
+        vader_compound=round(vader_compound, 4),
         avg_sentence_length=round(avg_sentence_length, 2),
         percentage_of_complex_words=round(pct_complex, 2),
         fog_index=round(fog_index, 2),

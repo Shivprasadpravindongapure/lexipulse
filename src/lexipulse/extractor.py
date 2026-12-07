@@ -1,10 +1,14 @@
-"""Resilient HTTP fetching and clean HTML article text extraction."""
+"""Resilient HTTP fetching, SSRF protection, and clean HTML article extraction."""
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 import requests
+import trafilatura
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -28,6 +32,36 @@ class ArticleContent:
     @property
     def full_text(self) -> str:
         return f"{self.title}\n\n{self.body}".strip()
+
+
+def is_safe_public_url(url: str) -> tuple[bool, str]:
+    """Validate that `url` uses http(s) and does not resolve to private/internal IPs."""
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False, "Invalid URL syntax"
+
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False, "URL must use http:// or https://"
+
+    host = parsed.hostname.lower()
+    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
+        return False, "Local/internal hosts are not permitted"
+
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False, "Private or reserved IP addresses are not permitted"
+    except ValueError:
+        try:
+            resolved = socket.gethostbyname(host)
+            ip = ipaddress.ip_address(resolved)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False, "Target host resolves to a private IP"
+        except OSError:
+            pass
+
+    return True, ""
 
 
 def create_http_session() -> requests.Session:
@@ -55,7 +89,7 @@ def create_http_session() -> requests.Session:
 
 
 def extract_article_text(html: str) -> tuple[str, str]:
-    """Extract clean article title and body text from an HTML page."""
+    """Extract clean article title and body text using trafilatura with BS4 fallback."""
     soup = BeautifulSoup(html, "lxml")
 
     title_el = (
@@ -66,6 +100,15 @@ def extract_article_text(html: str) -> tuple[str, str]:
     )
     title = title_el.get_text(" ", strip=True) if title_el else ""
 
+    extracted = trafilatura.extract(
+        html,
+        include_comments=False,
+        include_tables=False,
+        favor_precision=True,
+    )
+    if extracted and len(extracted.strip()) > 80:
+        return title.strip(), extracted.strip()
+
     content_el = (
         soup.select_one("article .entry-content")
         or soup.select_one("div.entry-content")
@@ -74,7 +117,7 @@ def extract_article_text(html: str) -> tuple[str, str]:
         or soup.find("main")
     )
     if content_el is None:
-        return title, ""
+        return title.strip(), ""
 
     for noisy in content_el.select(NOISE_SELECTORS):
         noisy.decompose()
@@ -91,7 +134,11 @@ def extract_article_text(html: str) -> tuple[str, str]:
 def fetch_article(
     url: str, session: requests.Session | None = None, timeout: int = 20
 ) -> ArticleContent:
-    """Download and extract a single article URL."""
+    """Validate, download, and extract a single article URL."""
+    safe, reason = is_safe_public_url(url)
+    if not safe:
+        return ArticleContent(url=url, title="", body="", ok=False, error=reason)
+
     own_session = session is None
     sess = session or create_http_session()
     try:
