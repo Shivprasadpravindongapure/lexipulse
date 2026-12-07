@@ -5,6 +5,8 @@
 
 **Live Demo:** https://lexipulse-rw922i6a54rt89gyahigq8.streamlit.app/
 
+![LexiPulse Live Dashboard](assets/dashboard_preview.png)
+
 **LexiPulse** is a modular Python NLP & web-analytics engine with both a **CLI** and an interactive **Streamlit + Plotly dashboard**. It discovers articles from any public RSS/Atom feed, XML sitemap, or URL list, extracts clean article text (stripping HTML boilerplate), computes sentiment and readability metrics, and exports structured Excel/CSV reports.
 
 ---
